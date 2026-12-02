@@ -1,0 +1,528 @@
+import React, { useEffect, useMemo, useState } from 'react';
+
+const ROWS_PER_PAGE = 8;
+
+function formatNumber(value, decimals = 0) {
+    if (value === null || value === undefined) return '—';
+
+    return new Intl.NumberFormat(undefined, {
+        minimumFractionDigits: decimals,
+        maximumFractionDigits: decimals
+    }).format(Number(value));
+}
+
+export default function App() {
+    const [furniture, setFurniture] = useState([]);
+    const [search, setSearch] = useState('');
+    const [page, setPage] = useState(1);
+    const [reloadKey, setReloadKey] = useState(0);
+    const [loading, setLoading] = useState(true);
+    const [error, setError] = useState('');
+    const [formMode, setFormMode] = useState(null);
+    const [editingItem, setEditingItem] = useState(null);
+    const [formOptions, setFormOptions] = useState(null);
+    const [optionsLoading, setOptionsLoading] = useState(false);
+    const [optionsError, setOptionsError] = useState('');
+    const [saving, setSaving] = useState(false);
+    const [formError, setFormError] = useState('');
+    const [deletingKey, setDeletingKey] = useState('');
+    const [actionError, setActionError] = useState('');
+
+    useEffect(() => {
+        const controller = new AbortController();
+
+        async function loadFurniture() {
+            setLoading(true);
+            setError('');
+
+            try {
+                const response = await fetch('/api/furniture', {
+                    signal: controller.signal
+                });
+                const result = await response.json();
+
+                if (!response.ok) {
+                    throw new Error(result.error || 'Unable to load furniture inventory.');
+                }
+                if (!Array.isArray(result)) {
+                    throw new Error('The inventory API returned an unexpected response.');
+                }
+
+                setFurniture(result);
+            } catch (loadError) {
+                if (loadError.name !== 'AbortError') {
+                    setError(loadError.message || 'Unable to load furniture inventory.');
+                }
+            } finally {
+                if (!controller.signal.aborted) setLoading(false);
+            }
+        }
+
+        loadFurniture();
+        return () => controller.abort();
+    }, [reloadKey]);
+
+    const filteredFurniture = useMemo(() => {
+        const query = search.trim().toLowerCase();
+        if (!query) return furniture;
+
+        return furniture.filter((item) =>
+            Object.values(item).some((value) =>
+                String(value ?? '').toLowerCase().includes(query)
+            )
+        );
+    }, [furniture, search]);
+
+    const totalPages = Math.max(1, Math.ceil(filteredFurniture.length / ROWS_PER_PAGE));
+    const visibleFurniture = filteredFurniture.slice(
+        (page - 1) * ROWS_PER_PAGE,
+        page * ROWS_PER_PAGE
+    );
+
+    useEffect(() => {
+        if (page > totalPages) setPage(totalPages);
+    }, [page, totalPages]);
+
+    function updateSearch(event) {
+        setSearch(event.target.value);
+        setPage(1);
+    }
+
+    async function openForm(mode, item = null) {
+        setFormMode(mode);
+        setEditingItem(item);
+        setFormOptions(null);
+        setOptionsError('');
+        setFormError('');
+        setOptionsLoading(true);
+
+        try {
+            const response = await fetch('/api/furniture/options');
+            const result = await response.json();
+            if (!response.ok) {
+                throw new Error(result.error || 'Unable to load furniture form options.');
+            }
+            if (!['brands', 'categories', 'materials', 'colors'].every((key) => Array.isArray(result[key]))) {
+                throw new Error('The furniture options API returned an unexpected response.');
+            }
+            setFormOptions(result);
+        } catch (loadError) {
+            setOptionsError(loadError.message || 'Unable to load furniture form options.');
+        } finally {
+            setOptionsLoading(false);
+        }
+    }
+
+    function openAddForm() {
+        openForm('add');
+    }
+
+    function openEditForm(item) {
+        openForm('edit', item);
+    }
+
+    async function handleFormSubmit(event) {
+        event.preventDefault();
+        setSaving(true);
+        setFormError('');
+
+        const fields = new FormData(event.currentTarget);
+        const payload = {
+            brandId: fields.get('brandId'),
+            categoryId: fields.get('categoryId'),
+            materialId: fields.get('materialId'),
+            colorId: fields.get('colorId'),
+            inventory: Number(fields.get('inventory')),
+            cost: Number(fields.get('cost')),
+            price: Number(fields.get('price')),
+            sales: Number(fields.get('sales'))
+        };
+        if (!editingItem) {
+            payload.departmentStoreId = fields.get('departmentStoreId');
+            payload.productId = fields.get('productId');
+        }
+
+        try {
+            const url = editingItem
+                ? `/api/furniture/${encodeURIComponent(editingItem.departmentStoreId)}/${encodeURIComponent(editingItem.productId)}`
+                : '/api/furniture';
+            const response = await fetch(url, {
+                method: editingItem ? 'PUT' : 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            const result = await response.json();
+            if (!response.ok) {
+                throw new Error(result.error || `Unable to ${editingItem ? 'update' : 'add'} furniture.`);
+            }
+
+            setFormMode(null);
+            setEditingItem(null);
+            if (!editingItem) {
+                setSearch('');
+                setPage(1);
+            }
+            setActionError('');
+            setReloadKey((key) => key + 1);
+        } catch (saveError) {
+            setFormError(saveError.message || `Unable to ${editingItem ? 'update' : 'add'} furniture.`);
+        } finally {
+            setSaving(false);
+        }
+    }
+
+    async function handleDelete(item) {
+        const key = `${item.departmentStoreId}-${item.productId}`;
+        const confirmed = window.confirm(
+            `Delete ${item.departmentStoreId} / ${item.productId}? Its sales record will also be deleted.`
+        );
+        if (!confirmed) return;
+
+        setDeletingKey(key);
+        setActionError('');
+
+        try {
+            const response = await fetch(
+                `/api/furniture/${encodeURIComponent(item.departmentStoreId)}/${encodeURIComponent(item.productId)}`,
+                { method: 'DELETE' }
+            );
+            if (!response.ok) {
+                const result = await response.json();
+                throw new Error(result.error || 'Unable to delete furniture.');
+            }
+
+            setReloadKey((current) => current + 1);
+        } catch (deleteError) {
+            setActionError(deleteError.message || 'Unable to delete furniture.');
+        } finally {
+            setDeletingKey('');
+        }
+    }
+
+    return (
+        <div className="page-wrapper">
+            <div className="inventory-app">
+                <main className="main-content">
+                    <header className="topbar">
+                        <div>
+                            <h1 className="section-title">Furniture</h1>
+                            <p className="inventory-count">
+                                {loading ? 'Loading inventory…' : `${filteredFurniture.length} items`}
+                            </p>
+                        </div>
+                        <label className="search-box">
+                            <span className="search-icon" aria-hidden="true">⌕</span>
+                            <input
+                                type="search"
+                                className="search-input"
+                                placeholder="Search inventory"
+                                value={search}
+                                onChange={updateSearch}
+                                aria-label="Search furniture inventory"
+                            />
+                        </label>
+                        <div className="topbar-actions">
+                            <button
+                                type="button"
+                                className="action-button"
+                                onClick={openAddForm}
+                            >
+                                + Add furniture
+                            </button>
+                            <button
+                                type="button"
+                                className="action-button primary-action"
+                                onClick={() => setReloadKey((key) => key + 1)}
+                                disabled={loading}
+                            >
+                                Refresh
+                            </button>
+                        </div>
+                    </header>
+
+                    {actionError && <p className="action-error" role="alert">{actionError}</p>}
+
+                    <section className="table-section" aria-label="Furniture inventory">
+                        <div className="table-wrapper">
+                            <table className="inventory-table">
+                                <thead>
+                                    <tr>
+                                        <th>Store / Product</th>
+                                        <th>Brand</th>
+                                        <th>Category</th>
+                                        <th>Material</th>
+                                        <th>Color</th>
+                                        <th>Inventory</th>
+                                        <th>Cost</th>
+                                        <th>Price</th>
+                                        <th>Sales</th>
+                                        <th>Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {loading && (
+                                        <tr>
+                                            <td colSpan="10" className="empty-state" role="status">
+                                                Loading inventory…
+                                            </td>
+                                        </tr>
+                                    )}
+                                    {!loading && error && (
+                                        <tr>
+                                            <td colSpan="10" className="empty-state error-state" role="alert">
+                                                {error} Check the API and MySQL connection, then refresh.
+                                            </td>
+                                        </tr>
+                                    )}
+                                    {!loading && !error && visibleFurniture.length === 0 && (
+                                        <tr>
+                                            <td colSpan="10" className="empty-state">
+                                                {search ? 'No matching furniture found.' : 'No furniture records found.'}
+                                            </td>
+                                        </tr>
+                                    )}
+                                    {!loading && !error && visibleFurniture.map((item) => {
+                                        const key = `${item.departmentStoreId}-${item.productId}`;
+                                        return (
+                                            <tr key={key}>
+                                                <td>{item.departmentStoreId} / {item.productId}</td>
+                                                <td>{item.brand}</td>
+                                                <td>{item.category}</td>
+                                                <td>{item.material}</td>
+                                                <td>{item.color}</td>
+                                                <td>{formatNumber(item.inventory)}</td>
+                                                <td>{formatNumber(item.cost, 2)}</td>
+                                                <td>{formatNumber(item.price, 2)}</td>
+                                                <td>{formatNumber(item.sales)}</td>
+                                                <td>
+                                                    <div className="table-action-buttons">
+                                                        <button
+                                                            type="button"
+                                                            className="table-edit-button"
+                                                            aria-label={`Edit ${item.departmentStoreId} / ${item.productId}`}
+                                                            onClick={() => openEditForm(item)}
+                                                        >
+                                                            Edit
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            className="table-delete-button"
+                                                            aria-label={`Delete ${item.departmentStoreId} / ${item.productId}`}
+                                                            disabled={deletingKey === key}
+                                                            onClick={() => handleDelete(item)}
+                                                        >
+                                                            {deletingKey === key ? 'Deleting…' : 'Delete'}
+                                                        </button>
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                        );
+                                    })}
+                                </tbody>
+                            </table>
+                        </div>
+                    </section>
+
+                    {!loading && !error && (
+                        <nav className="pagination" aria-label="Inventory pages">
+                            <button
+                                type="button"
+                                className="page-button"
+                                aria-label="Previous page"
+                                disabled={page === 1}
+                                onClick={() => setPage((current) => Math.max(1, current - 1))}
+                            >
+                                ‹
+                            </button>
+                            <span className="page-indicator">
+                                Page {page} of {totalPages}
+                            </span>
+                            <button
+                                type="button"
+                                className="page-button"
+                                aria-label="Next page"
+                                disabled={page === totalPages}
+                                onClick={() => setPage((current) => Math.min(totalPages, current + 1))}
+                            >
+                                ›
+                            </button>
+                        </nav>
+                    )}
+
+                    {formMode && (
+                        <div
+                            className="modal-overlay show"
+                            onClick={(event) => {
+                                if (event.target === event.currentTarget && !saving) setFormMode(null);
+                            }}
+                        >
+                            <section
+                                className="modal-card add-furniture-modal"
+                                role="dialog"
+                                aria-modal="true"
+                                aria-labelledby="addFurnitureTitle"
+                            >
+                                <header className="modal-header">
+                                    <h2 id="addFurnitureTitle">
+                                        {editingItem ? 'Update furniture' : 'Add furniture'}
+                                    </h2>
+                                    <button
+                                        type="button"
+                                        className="modal-close"
+                                        aria-label="Close"
+                                        disabled={saving}
+                                        onClick={() => setFormMode(null)}
+                                    >
+                                        ×
+                                    </button>
+                                </header>
+
+                                {optionsLoading && <p role="status">Loading form options…</p>}
+                                {!optionsLoading && optionsError && (
+                                    <div className="form-error" role="alert">
+                                        <p>{optionsError}</p>
+                                        <button
+                                            type="button"
+                                            className="action-button"
+                                            onClick={() => openForm(formMode, editingItem)}
+                                        >
+                                            Retry
+                                        </button>
+                                    </div>
+                                )}
+                                {!optionsLoading && formOptions && (
+                                    <form className="inventory-form" onSubmit={handleFormSubmit}>
+                                        <p className="form-help">
+                                            {editingItem
+                                                ? `Editing ${editingItem.departmentStoreId} / ${editingItem.productId}. The store/product IDs cannot be changed.`
+                                                : 'Store/product IDs must be unique together and use formats D001 and P001.'}
+                                        </p>
+                                        <div className="form-grid">
+                                            {!editingItem && (
+                                                <>
+                                                    <div className="form-group">
+                                                        <label htmlFor="departmentStoreId">Department store ID</label>
+                                                        <input
+                                                            id="departmentStoreId"
+                                                            name="departmentStoreId"
+                                                            required
+                                                            maxLength="4"
+                                                            pattern="D[0-9]{3}"
+                                                            placeholder="D201"
+                                                            title="Use D followed by three digits, for example D201."
+                                                        />
+                                                    </div>
+                                                    <div className="form-group">
+                                                        <label htmlFor="productId">Product ID</label>
+                                                        <input
+                                                            id="productId"
+                                                            name="productId"
+                                                            required
+                                                            maxLength="4"
+                                                            pattern="P[0-9]{3}"
+                                                            placeholder="P201"
+                                                            title="Use P followed by three digits, for example P201."
+                                                        />
+                                                    </div>
+                                                </>
+                                            )}
+                                            {[
+                                                ['brandId', 'Brand', formOptions.brands],
+                                                ['categoryId', 'Category', formOptions.categories],
+                                                ['materialId', 'Material', formOptions.materials],
+                                                ['colorId', 'Color', formOptions.colors]
+                                            ].map(([name, label, options]) => (
+                                                <div className="form-group" key={name}>
+                                                    <label htmlFor={name}>{label}</label>
+                                                    <select
+                                                        id={name}
+                                                        name={name}
+                                                        required
+                                                        defaultValue={editingItem?.[name] ?? ''}
+                                                    >
+                                                        <option value="" disabled>Select {label.toLowerCase()}</option>
+                                                        {options.map((option) => (
+                                                            <option value={option.id} key={option.id}>
+                                                                {option.id} - {option.name}
+                                                            </option>
+                                                        ))}
+                                                    </select>
+                                                </div>
+                                            ))}
+                                            <div className="form-group">
+                                                <label htmlFor="inventory">Inventory</label>
+                                                <input
+                                                    id="inventory"
+                                                    name="inventory"
+                                                    type="number"
+                                                    min="0"
+                                                    max="2147483647"
+                                                    step="1"
+                                                    required
+                                                    defaultValue={editingItem?.inventory ?? ''}
+                                                />
+                                            </div>
+                                            <div className="form-group">
+                                                <label htmlFor="cost">Cost</label>
+                                                <input
+                                                    id="cost"
+                                                    name="cost"
+                                                    type="number"
+                                                    min="0"
+                                                    max="99999999.99"
+                                                    step="0.01"
+                                                    required
+                                                    defaultValue={editingItem?.cost ?? ''}
+                                                />
+                                            </div>
+                                            <div className="form-group">
+                                                <label htmlFor="price">Price</label>
+                                                <input
+                                                    id="price"
+                                                    name="price"
+                                                    type="number"
+                                                    min="0"
+                                                    max="99999999.99"
+                                                    step="0.01"
+                                                    required
+                                                    defaultValue={editingItem?.price ?? ''}
+                                                />
+                                            </div>
+                                            <div className="form-group">
+                                                <label htmlFor="sales">Sales</label>
+                                                <input
+                                                    id="sales"
+                                                    name="sales"
+                                                    type="number"
+                                                    min="0"
+                                                    max="2147483647"
+                                                    step="1"
+                                                    required
+                                                    defaultValue={editingItem?.sales ?? 0}
+                                                />
+                                            </div>
+                                        </div>
+                                        {formError && <p className="form-error" role="alert">{formError}</p>}
+                                        <div className="form-actions">
+                                            <button
+                                                type="button"
+                                                className="action-button"
+                                                disabled={saving}
+                                                onClick={() => setFormMode(null)}
+                                            >
+                                                Cancel
+                                            </button>
+                                            <button type="submit" className="action-button primary-action" disabled={saving}>
+                                                {saving ? 'Saving…' : editingItem ? 'Save changes' : 'Add furniture'}
+                                            </button>
+                                        </div>
+                                    </form>
+                                )}
+                            </section>
+                        </div>
+                    )}
+                </main>
+            </div>
+        </div>
+    );
+}

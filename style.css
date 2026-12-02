@@ -69,6 +69,11 @@ textarea{
     font-size: 24px;
     font-weight: 900;
 }
+.inventory-count{
+    margin: 5px 0 0;
+    color: rgb(97, 95, 93);
+    font-size: 13px;
+}
 .search-box{
     display: flex;
     align-items: center;
@@ -258,23 +263,52 @@ textarea{
     font-weight: 700;
     color: rgb(34, 34, 34);
 }
-.form-group input{
+.form-group input,
+.form-group select{
     height: 44px;
     padding: 0 14px;
     border: 1px solid rgb(213, 220, 226);
     border-radius: 6px;
+    background: rgb(255, 255, 255);
     font-size: 13px;
     outline: none;
     transition: border-color 0.25s ease, background-color 0.25s ease;
 }
-.form-group input:focus{
+.form-group input:focus,
+.form-group select:focus{
     border-color: rgb(65, 111, 218);
+}
+.form-help{
+    margin: 0 0 20px;
+    color: rgb(97, 95, 93);
+    font-size: 13px;
+}
+.form-error,
+.action-error{
+    color: rgb(153, 27, 27);
+    font-size: 13px;
+}
+.form-error p{
+    margin-top: 0;
+}
+.action-error{
+    margin: -30px 0 15px;
 }
 .form-actions{
     margin-top: 34px;
     display: flex;
     justify-content: flex-end;
     gap: 10px;
+}
+.add-furniture-modal{
+    max-width: 900px;
+    max-height: 90vh;
+    overflow-y: auto;
+}
+.modal-header h2{
+    margin: 0;
+    color: rgb(23, 16, 77);
+    font-size: 18px;
 }
 .table-section{
     width: 100%;
@@ -320,6 +354,37 @@ textarea{
     color: rgb(138, 146, 153);
     text-align: center;
     white-space: normal;
+}
+.table-action-buttons{
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+.table-edit-button,
+.table-delete-button{
+    padding: 7px 10px;
+    border-radius: 5px;
+    background: rgb(255, 255, 255);
+    font-size: 12px;
+    cursor: pointer;
+}
+.table-edit-button{
+    border: 1px solid rgba(74, 133, 145, 0.32);
+    color: rgb(23, 23, 23);
+}
+.table-edit-button:hover{
+    background: rgb(225, 241, 244);
+}
+.table-delete-button{
+    border: 1px solid rgba(200, 40, 40, 0.3);
+    color: rgb(153, 27, 27);
+}
+.table-delete-button:hover{
+    background: rgb(255, 239, 239);
+}
+.table-delete-button:disabled{
+    cursor: wait;
+    opacity: 0.6;
 }
 .action-cell{
     position: relative;
@@ -466,11 +531,29 @@ textarea{
 .page-button{
     cursor: pointer;
 }
+.page-button:disabled{
+    cursor: not-allowed;
+    opacity: 0.55;
+}
+.page-indicator{
+    min-width: 90px;
+    color: rgb(29, 49, 84);
+    font-size: 13px;
+    text-align: center;
+}
 .page-button:hover,
 .page-number:hover{
     border-color: rgb(53, 96, 198);
     background: rgb(53, 96, 198);
     color: rgb(255, 255, 255);
+}
+.page-button:disabled:hover{
+    border-color: rgb(65, 111, 218);
+    background: rgb(65, 111, 218);
+    color: rgb(255, 255, 255);
+}
+.error-state{
+    color: rgb(153, 27, 27);
 }
 
 @media(max-width: 540px){
