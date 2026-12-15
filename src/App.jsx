@@ -27,6 +27,10 @@ export default function App() {
     const [formError, setFormError] = useState('');
     const [deletingKey, setDeletingKey] = useState('');
     const [actionError, setActionError] = useState('');
+    const [notice, setNotice] = useState('');
+    const [editingKey, setEditingKey] = useState('');
+    const [editDraft, setEditDraft] = useState(null);
+    const [editSaving, setEditSaving] = useState(false);
 
     useEffect(() => {
         const controller = new AbortController();
@@ -83,6 +87,13 @@ export default function App() {
         if (page > totalPages) setPage(totalPages);
     }, [page, totalPages]);
 
+    useEffect(() => {
+        if (!notice) return undefined;
+
+        const timeout = window.setTimeout(() => setNotice(''), 4000);
+        return () => window.clearTimeout(timeout);
+    }, [notice]);
+
     function updateSearch(event) {
         setSearch(event.target.value);
         setPage(1);
@@ -117,8 +128,74 @@ export default function App() {
         openForm('add');
     }
 
-    function openEditForm(item) {
-        openForm('edit', item);
+    async function openEditForm(item) {
+        setEditingKey(`${item.departmentStoreId}-${item.productId}`);
+        setEditDraft({
+            brandId: item.brandId,
+            categoryId: item.categoryId,
+            materialId: item.materialId,
+            colorId: item.colorId,
+            inventory: item.inventory,
+            cost: item.cost,
+            price: item.price,
+            sales: item.sales
+        });
+        setActionError('');
+
+        if (!formOptions) {
+            try {
+                const response = await fetch('/api/furniture/options');
+                const result = await response.json();
+                if (!response.ok) {
+                    throw new Error(result.error || 'Unable to load furniture form options.');
+                }
+                setFormOptions(result);
+            } catch (loadError) {
+                setActionError(loadError.message || 'Unable to load furniture form options.');
+            }
+        }
+    }
+
+    function cancelInlineEdit() {
+        setEditingKey('');
+        setEditDraft(null);
+        setEditSaving(false);
+    }
+
+    async function saveInlineEdit(item) {
+        if (!editDraft) return;
+
+        setEditSaving(true);
+        setActionError('');
+
+        try {
+            const response = await fetch(
+                `/api/furniture/${encodeURIComponent(item.departmentStoreId)}/${encodeURIComponent(item.productId)}`,
+                {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        ...editDraft,
+                        inventory: Number(editDraft.inventory),
+                        cost: Number(editDraft.cost),
+                        price: Number(editDraft.price),
+                        sales: Number(editDraft.sales)
+                    })
+                }
+            );
+            const result = await response.json();
+            if (!response.ok) {
+                throw new Error(result.error || 'Unable to update furniture.');
+            }
+
+            cancelInlineEdit();
+            setNotice('Changes saved.');
+            setReloadKey((key) => key + 1);
+        } catch (saveError) {
+            setActionError(saveError.message || 'Unable to update furniture.');
+        } finally {
+            setEditSaving(false);
+        }
     }
 
     async function handleFormSubmit(event) {
@@ -163,6 +240,7 @@ export default function App() {
                 setPage(1);
             }
             setActionError('');
+            setNotice(editingItem ? 'Furniture details updated.' : 'Furniture added successfully.');
             setReloadKey((key) => key + 1);
         } catch (saveError) {
             setFormError(saveError.message || `Unable to ${editingItem ? 'update' : 'add'} furniture.`);
@@ -173,11 +251,6 @@ export default function App() {
 
     async function handleDelete(item) {
         const key = `${item.departmentStoreId}-${item.productId}`;
-        const confirmed = window.confirm(
-            `Delete ${item.departmentStoreId} / ${item.productId}? Its sales record will also be deleted.`
-        );
-        if (!confirmed) return;
-
         setDeletingKey(key);
         setActionError('');
 
@@ -192,6 +265,7 @@ export default function App() {
             }
 
             setReloadKey((current) => current + 1);
+            setNotice('Furniture record deleted.');
         } catch (deleteError) {
             setActionError(deleteError.message || 'Unable to delete furniture.');
         } finally {
@@ -199,50 +273,161 @@ export default function App() {
         }
     }
 
+    const inventoryTotal = furniture.reduce(
+        (total, item) => total + (Number(item.inventory) || 0),
+        0
+    );
+    const salesTotal = furniture.reduce(
+        (total, item) => total + (Number(item.sales) || 0),
+        0
+    );
+    const brandCount = new Set(
+        furniture.map((item) => item.brand).filter(Boolean)
+    ).size;
+
     return (
         <div className="page-wrapper">
             <div className="inventory-app">
+                <aside className="sidebar" aria-label="Primary navigation">
+                    <div className="sidebar-brand">
+                        <span className="sidebar-mark" aria-hidden="true">F</span>
+                        <div>
+                            <strong>Furniture</strong>
+                            <span>Data workspace</span>
+                        </div>
+                    </div>
+                    <nav className="sidebar-nav">
+                        <button
+                            type="button"
+                            className="nav-item"
+                            onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+                        >
+                            <span aria-hidden="true">⌂</span>
+                            Overview
+                        </button>
+                        <button type="button" className="nav-item active" aria-current="page" onClick={() => {
+                            document.getElementById('inventory-table')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                        }}>
+                            <span aria-hidden="true">▦</span>
+                            Inventory
+                        </button>
+                        <button type="button" className="nav-item" onClick={() => {
+                            document.getElementById('inventory-summary')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                        }}>
+                            <span aria-hidden="true">↗</span>
+                            Reports
+                        </button>
+                        <button type="button" className="nav-item" onClick={openAddForm}>
+                            <span aria-hidden="true">＋</span>
+                            Add record
+                        </button>
+                    </nav>
+                    <div className="sidebar-footer">
+                        <span className="status-dot" aria-hidden="true"></span>
+                        <div>
+                            <strong>System ready</strong>
+                            <span>Local workspace</span>
+                        </div>
+                    </div>
+                </aside>
                 <main className="main-content">
                     <header className="topbar">
                         <div>
-                            <h1 className="section-title">Furniture</h1>
+                            <p className="section-eyebrow">Inventory overview</p>
+                            <h1 className="section-title">Furniture inventory</h1>
                             <p className="inventory-count">
-                                {loading ? 'Loading inventory…' : `${filteredFurniture.length} items`}
+                                {loading ? 'Loading inventory…' : `${filteredFurniture.length} records shown`}
                             </p>
                         </div>
-                        <label className="search-box">
-                            <span className="search-icon" aria-hidden="true">⌕</span>
-                            <input
-                                type="search"
-                                className="search-input"
-                                placeholder="Search inventory"
-                                value={search}
-                                onChange={updateSearch}
-                                aria-label="Search furniture inventory"
-                            />
-                        </label>
                         <div className="topbar-actions">
                             <button
                                 type="button"
                                 className="action-button"
                                 onClick={openAddForm}
                             >
-                                + Add furniture
+                                <span aria-hidden="true">+</span>
+                                Add furniture
                             </button>
                             <button
                                 type="button"
-                                className="action-button primary-action"
+                                className="icon-button"
                                 onClick={() => setReloadKey((key) => key + 1)}
                                 disabled={loading}
+                                aria-label="Refresh inventory"
+                                title="Refresh inventory"
                             >
-                                Refresh
+                                <span aria-hidden="true">↻</span>
                             </button>
                         </div>
                     </header>
 
-                    {actionError && <p className="action-error" role="alert">{actionError}</p>}
+                    <section id="inventory-summary" className="overview-grid" aria-label="Inventory summary">
+                        <article className="summary-card">
+                            <div className="summary-icon peach" aria-hidden="true">▦</div>
+                            <div>
+                                <p>Total items</p>
+                                <strong>{formatNumber(furniture.length)}</strong>
+                                <span>Inventory records</span>
+                            </div>
+                        </article>
+                        <article className="summary-card">
+                            <div className="summary-icon blue" aria-hidden="true">◫</div>
+                            <div>
+                                <p>Stock available</p>
+                                <strong>{formatNumber(inventoryTotal)}</strong>
+                                <span>Units in inventory</span>
+                            </div>
+                        </article>
+                        <article className="summary-card">
+                            <div className="summary-icon green" aria-hidden="true">◎</div>
+                            <div>
+                                <p>Total sales</p>
+                                <strong>{formatNumber(salesTotal)}</strong>
+                                <span>Completed units</span>
+                            </div>
+                        </article>
+                        <article className="summary-card">
+                            <div className="summary-icon lilac" aria-hidden="true">◆</div>
+                            <div>
+                                <p>Brands</p>
+                                <strong>{formatNumber(brandCount)}</strong>
+                                <span>Active brands</span>
+                            </div>
+                        </article>
+                    </section>
 
-                    <section className="table-section" aria-label="Furniture inventory">
+                    <section className="table-toolbar" aria-label="Inventory controls">
+                        <label className="search-box">
+                            <span className="search-icon" aria-hidden="true">⌕</span>
+                            <input
+                                type="search"
+                                className="search-input"
+                                placeholder="Search store, product, brand..."
+                                value={search}
+                                onChange={updateSearch}
+                                aria-label="Search furniture inventory"
+                            />
+                        </label>
+                        {search && (
+                            <button type="button" className="clear-search" onClick={() => {
+                                setSearch('');
+                                setPage(1);
+                            }}>
+                                Clear
+                            </button>
+                        )}
+                    </section>
+
+                    {actionError && <p className="action-error" role="alert">{actionError}</p>}
+                    {notice && (
+                        <div className="notice" role="status">
+                            <span aria-hidden="true">✓</span>
+                            {notice}
+                            <button type="button" onClick={() => setNotice('')} aria-label="Dismiss">×</button>
+                        </div>
+                    )}
+
+                    <section id="inventory-table" className="table-section" aria-label="Furniture inventory">
                         <div className="table-wrapper">
                             <table className="inventory-table">
                                 <thead>
@@ -283,36 +468,128 @@ export default function App() {
                                     )}
                                     {!loading && !error && visibleFurniture.map((item) => {
                                         const key = `${item.departmentStoreId}-${item.productId}`;
+                                        const isEditing = editingKey === key;
                                         return (
-                                            <tr key={key}>
+                                            <tr key={key} className={isEditing ? 'editing-row' : ''}>
                                                 <td>{item.departmentStoreId} / {item.productId}</td>
-                                                <td>{item.brand}</td>
-                                                <td>{item.category}</td>
-                                                <td>{item.material}</td>
-                                                <td>{item.color}</td>
-                                                <td>{formatNumber(item.inventory)}</td>
-                                                <td>{formatNumber(item.cost, 2)}</td>
-                                                <td>{formatNumber(item.price, 2)}</td>
-                                                <td>{formatNumber(item.sales)}</td>
+                                                {isEditing ? (
+                                                    <>
+                                                        <td>
+                                                            <select
+                                                                className="inline-control"
+                                                                value={editDraft?.brandId || ''}
+                                                                onChange={(event) => setEditDraft((draft) => ({ ...draft, brandId: event.target.value }))}
+                                                            >
+                                                                {formOptions?.brands?.map((option) => (
+                                                                    <option key={option.id} value={option.id}>{option.name}</option>
+                                                                ))}
+                                                            </select>
+                                                        </td>
+                                                        <td>
+                                                            <select
+                                                                className="inline-control"
+                                                                value={editDraft?.categoryId || ''}
+                                                                onChange={(event) => setEditDraft((draft) => ({ ...draft, categoryId: event.target.value }))}
+                                                            >
+                                                                {formOptions?.categories?.map((option) => (
+                                                                    <option key={option.id} value={option.id}>{option.name}</option>
+                                                                ))}
+                                                            </select>
+                                                        </td>
+                                                        <td>
+                                                            <select
+                                                                className="inline-control"
+                                                                value={editDraft?.materialId || ''}
+                                                                onChange={(event) => setEditDraft((draft) => ({ ...draft, materialId: event.target.value }))}
+                                                            >
+                                                                {formOptions?.materials?.map((option) => (
+                                                                    <option key={option.id} value={option.id}>{option.name}</option>
+                                                                ))}
+                                                            </select>
+                                                        </td>
+                                                        <td>
+                                                            <select
+                                                                className="inline-control"
+                                                                value={editDraft?.colorId || ''}
+                                                                onChange={(event) => setEditDraft((draft) => ({ ...draft, colorId: event.target.value }))}
+                                                            >
+                                                                {formOptions?.colors?.map((option) => (
+                                                                    <option key={option.id} value={option.id}>{option.name}</option>
+                                                                ))}
+                                                            </select>
+                                                        </td>
+                                                        {[
+                                                            ['inventory', '0'],
+                                                            ['cost', '0.01'],
+                                                            ['price', '0.01'],
+                                                            ['sales', '0']
+                                                        ].map(([field, step]) => (
+                                                            <td key={field}>
+                                                                <input
+                                                                    className="inline-control inline-number"
+                                                                    type="number"
+                                                                    min="0"
+                                                                    step={step}
+                                                                    value={editDraft?.[field] ?? ''}
+                                                                    onChange={(event) => setEditDraft((draft) => ({ ...draft, [field]: event.target.value }))}
+                                                                />
+                                                            </td>
+                                                        ))}
+                                                    </>
+                                                ) : (
+                                                    <>
+                                                        <td>{item.brand}</td>
+                                                        <td>{item.category}</td>
+                                                        <td>{item.material}</td>
+                                                        <td>{item.color}</td>
+                                                        <td>{formatNumber(item.inventory)}</td>
+                                                        <td>{formatNumber(item.cost, 2)}</td>
+                                                        <td>{formatNumber(item.price, 2)}</td>
+                                                        <td>{formatNumber(item.sales)}</td>
+                                                    </>
+                                                )}
                                                 <td>
                                                     <div className="table-action-buttons">
-                                                        <button
-                                                            type="button"
-                                                            className="table-edit-button"
-                                                            aria-label={`Edit ${item.departmentStoreId} / ${item.productId}`}
-                                                            onClick={() => openEditForm(item)}
-                                                        >
-                                                            Edit
-                                                        </button>
-                                                        <button
-                                                            type="button"
-                                                            className="table-delete-button"
-                                                            aria-label={`Delete ${item.departmentStoreId} / ${item.productId}`}
-                                                            disabled={deletingKey === key}
-                                                            onClick={() => handleDelete(item)}
-                                                        >
-                                                            {deletingKey === key ? 'Deleting…' : 'Delete'}
-                                                        </button>
+                                                        {isEditing ? (
+                                                            <>
+                                                                <button
+                                                                    type="button"
+                                                                    className="table-save-button"
+                                                                    disabled={editSaving}
+                                                                    onClick={() => saveInlineEdit(item)}
+                                                                >
+                                                                    {editSaving ? 'Saving…' : 'Save'}
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    className="table-edit-button"
+                                                                    disabled={editSaving}
+                                                                    onClick={cancelInlineEdit}
+                                                                >
+                                                                    Cancel
+                                                                </button>
+                                                            </>
+                                                        ) : (
+                                                            <>
+                                                                <button
+                                                                    type="button"
+                                                                    className="table-edit-button"
+                                                                    aria-label={`Edit ${item.departmentStoreId} / ${item.productId}`}
+                                                                    onClick={() => openEditForm(item)}
+                                                                >
+                                                                    Edit
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    className="table-delete-button"
+                                                                    aria-label={`Delete ${item.departmentStoreId} / ${item.productId}`}
+                                                                    disabled={deletingKey === key}
+                                                                    onClick={() => handleDelete(item)}
+                                                                >
+                                                                    {deletingKey === key ? 'Deleting…' : 'Delete'}
+                                                                </button>
+                                                            </>
+                                                        )}
                                                     </div>
                                                 </td>
                                             </tr>

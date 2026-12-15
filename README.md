@@ -29,6 +29,9 @@ Install dependencies once:
 npm install
 ```
 
+In VS Code, open the project folder, open **Terminal > New Terminal**, and run
+the following commands in two separate terminals.
+
 Start the API and React development server in separate terminals:
 
 ```sh
