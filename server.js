@@ -188,6 +188,94 @@ app.post('/api/furniture', async (req, res) => {
     }
 });
 
+app.post('/api/furniture/import', async (req, res) => {
+    if (!req.body || !Array.isArray(req.body.records) || req.body.records.length === 0) {
+        return res.status(400).json({ error: 'Select at least one furniture record to import.' });
+    }
+
+    let connection;
+    let imported = 0;
+    let skipped = 0;
+
+    try {
+        connection = await pool.getConnection();
+        await connection.beginTransaction();
+
+        for (const body of req.body.records) {
+            if (!body || typeof body !== 'object') {
+                await connection.rollback();
+                return res.status(400).json({ error: 'A CSV record is invalid.' });
+            }
+
+            for (const [field, pattern, message] of furnitureKeyFields) {
+                if (typeof body[field] !== 'string' || !pattern.test(body[field].trim())) {
+                    await connection.rollback();
+                    return res.status(400).json({ error: message });
+                }
+            }
+
+            const validationError = validateFurnitureDetails(body);
+            if (validationError) {
+                await connection.rollback();
+                return res.status(400).json({ error: validationError });
+            }
+
+            const [existingRows] = await connection.execute(
+                'SELECT 1 FROM `main` WHERE DepartmentStoreID = ? AND ProductID = ?',
+                [body.departmentStoreId.trim(), body.productId.trim()]
+            );
+            if (existingRows.length > 0) {
+                skipped += 1;
+                continue;
+            }
+
+            await connection.execute(
+                `INSERT INTO \`main\`
+                    (DepartmentStoreID, ProductID, BrandID, CategoryID, MaterialID, ColorID, Inventory, Cost, Price)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                [
+                    body.departmentStoreId.trim(),
+                    body.productId.trim(),
+                    body.brandId.trim(),
+                    body.categoryId.trim(),
+                    body.materialId.trim(),
+                    body.colorId.trim(),
+                    body.inventory,
+                    body.cost,
+                    body.price
+                ]
+            );
+            await connection.execute(
+                `INSERT INTO sales (DepartmentStoreID, ProductID, Sales)
+                 VALUES (?, ?, ?)`,
+                [body.departmentStoreId.trim(), body.productId.trim(), body.sales]
+            );
+            imported += 1;
+        }
+
+        await connection.commit();
+        const message = skipped > 0
+            ? `Imported ${imported} records. Skipped ${skipped} duplicate records.`
+            : `Imported ${imported} furniture records.`;
+        res.status(201).json({ message, imported, skipped });
+    } catch (error) {
+        if (connection) {
+            try {
+                await connection.rollback();
+            } catch (rollbackError) {
+                console.error('Unable to roll back furniture import:', rollbackError);
+            }
+        }
+        if (error.code === 'ER_NO_REFERENCED_ROW_2') {
+            return res.status(400).json({ error: 'A CSV record contains an invalid brand, category, material, or color.' });
+        }
+        console.error('Unable to import furniture records:', error);
+        res.status(500).json({ error: 'Unable to import furniture records into MySQL.' });
+    } finally {
+        if (connection) connection.release();
+    }
+});
+
 app.put('/api/furniture/:departmentStoreId/:productId', async (req, res) => {
     const { departmentStoreId, productId } = req.params;
     for (const [field, pattern, message] of furnitureKeyFields) {

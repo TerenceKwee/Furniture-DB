@@ -1,6 +1,46 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 
 const ROWS_PER_PAGE = 8;
+
+function parseCsv(text) {
+    const rows = [];
+    let row = [];
+    let value = '';
+    let quoted = false;
+
+    for (let index = 0; index < text.length; index += 1) {
+        const character = text[index];
+        if (character === '"') {
+            if (quoted && text[index + 1] === '"') {
+                value += '"';
+                index += 1;
+            } else {
+                quoted = !quoted;
+            }
+        } else if (character === ',' && !quoted) {
+            row.push(value.trim());
+            value = '';
+        } else if ((character === '\n' || character === '\r') && !quoted) {
+            if (character === '\r' && text[index + 1] === '\n') index += 1;
+            row.push(value.trim());
+            if (row.some((cell) => cell !== '')) rows.push(row);
+            row = [];
+            value = '';
+        } else {
+            value += character;
+        }
+    }
+
+    row.push(value.trim());
+    if (row.some((cell) => cell !== '')) rows.push(row);
+    return rows;
+}
+
+function normalizeHeader(header) {
+    return header
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, '');
+}
 
 function formatNumber(value, decimals = 0) {
     if (value === null || value === undefined) return '—';
@@ -41,6 +81,12 @@ export default function App() {
             return [];
         }
     });
+    const importInputRef = useRef(null);
+    const [importModalOpen, setImportModalOpen] = useState(false);
+    const [importFileName, setImportFileName] = useState('');
+    const [importPreview, setImportPreview] = useState([]);
+    const [importError, setImportError] = useState('');
+    const [importing, setImporting] = useState(false);
 
     function recordHistory(action, item) {
         const entry = {
@@ -125,6 +171,128 @@ export default function App() {
     function updateSearch(event) {
         setSearch(event.target.value);
         setPage(1);
+    }
+
+    function openImportPicker() {
+        setImportError('');
+        setImportFileName('');
+        setImportPreview([]);
+        importInputRef.current?.click();
+    }
+
+    async function handleImportFile(event) {
+        const file = event.target.files?.[0];
+        event.target.value = '';
+        if (!file) return;
+        if (!file.name.toLowerCase().endsWith('.csv')) {
+            setImportError('Please select a CSV (.csv) file.');
+            setImportModalOpen(true);
+            return;
+        }
+
+        try {
+            const text = await file.text();
+            const rows = parseCsv(text);
+            if (rows.length < 2) throw new Error('The CSV file does not contain any data rows.');
+
+            const headers = rows[0].map(normalizeHeader);
+            const headerIndex = (names) => headers.findIndex((header) => names.includes(header));
+            const indexes = {
+                departmentStoreId: headerIndex(['departmentstoreid', 'storeid', 'departmentstore', 'store']),
+                productId: headerIndex(['productid', 'product']),
+                brandId: headerIndex(['brandid', 'brand']),
+                categoryId: headerIndex(['categoryid', 'category']),
+                materialId: headerIndex(['materialid', 'material']),
+                colorId: headerIndex(['colorid', 'color']),
+                inventory: headerIndex(['inventory', 'stock']),
+                cost: headerIndex(['cost']),
+                price: headerIndex(['price']),
+                sales: headerIndex(['sales'])
+            };
+
+            if (Object.values(indexes).some((index) => index < 0)) {
+                throw new Error(
+                    'Required columns: DepartmentStoreID, ProductID, Brand, Category, Material, Color, Inventory, Cost, Price, Sales.'
+                );
+            }
+
+            const options = formOptions || await (async () => {
+                const response = await fetch('/api/furniture/options');
+                const result = await response.json();
+                if (!response.ok) throw new Error(result.error || 'Unable to load furniture options.');
+                setFormOptions(result);
+                return result;
+            })();
+
+            const resolveOption = (optionsList, value) => {
+                const normalizedValue = String(value).trim();
+                return optionsList.find((option) =>
+                    option.id.toLowerCase() === normalizedValue.toLowerCase()
+                    || option.name.toLowerCase() === normalizedValue.toLowerCase()
+                )?.id;
+            };
+
+            const preview = rows.slice(1).map((cells) => {
+                const value = (field) => cells[indexes[field]]?.trim() || '';
+                return {
+                    departmentStoreId: value('departmentStoreId').toUpperCase(),
+                    productId: value('productId').toUpperCase(),
+                    brandId: resolveOption(options.brands, value('brandId')) || '',
+                    categoryId: resolveOption(options.categories, value('categoryId')) || '',
+                    materialId: resolveOption(options.materials, value('materialId')) || '',
+                    colorId: resolveOption(options.colors, value('colorId')) || '',
+                    inventory: Number(value('inventory')),
+                    cost: Number(value('cost')),
+                    price: Number(value('price')),
+                    sales: Number(value('sales')),
+                    brand: value('brandId'),
+                    category: value('categoryId'),
+                    material: value('materialId'),
+                    color: value('colorId')
+                };
+            }).filter((row) => row.departmentStoreId || row.productId);
+
+            if (preview.length === 0) throw new Error('The CSV file does not contain any usable records.');
+            setImportFileName(file.name);
+            setImportPreview(preview);
+            setImportModalOpen(true);
+        } catch (importCatchError) {
+            setImportFileName(file.name);
+            setImportPreview([]);
+            setImportError(importCatchError.message || 'Unable to read the CSV file.');
+            setImportModalOpen(true);
+        }
+    }
+
+    async function submitImport() {
+        setImporting(true);
+        setImportError('');
+
+        try {
+            const response = await fetch('/api/furniture/import', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    records: importPreview.map(({ brand, category, material, color, ...record }) => record)
+                })
+            });
+            const result = await response.json();
+            if (!response.ok) throw new Error(result.error || 'Unable to import furniture records.');
+
+            setImportModalOpen(false);
+            setImportFileName('');
+            setImportPreview([]);
+            setNotice(result.message || `${importPreview.length} furniture records imported.`);
+            recordHistory('add', {
+                departmentStoreId: 'CSV',
+                productId: `${result.imported || importPreview.length} records`
+            });
+            setReloadKey((key) => key + 1);
+        } catch (importCatchError) {
+            setImportError(importCatchError.message || 'Unable to import furniture records.');
+        } finally {
+            setImporting(false);
+        }
     }
 
     async function openForm(mode, item = null) {
@@ -323,6 +491,13 @@ export default function App() {
 
     return (
         <div className="page-wrapper">
+            <input
+                ref={importInputRef}
+                type="file"
+                accept=".csv,text/csv"
+                className="visually-hidden"
+                onChange={handleImportFile}
+            />
             <div className="inventory-app">
                 <aside className="sidebar" aria-label="Primary navigation">
                     <div className="sidebar-brand">
@@ -485,10 +660,10 @@ export default function App() {
                             <button
                                 type="button"
                                 className="action-button"
-                                onClick={openAddForm}
+                                onClick={openImportPicker}
                             >
-                                <span aria-hidden="true">+</span>
-                                Add furniture
+                                <span aria-hidden="true">⇧</span>
+                                Import record
                             </button>
                             <button
                                 type="button"
@@ -768,6 +943,99 @@ export default function App() {
                         </nav>
                     )}
                     </>
+                    )}
+                    {importModalOpen && (
+                        <div
+                            className="modal-overlay show"
+                            onClick={(event) => {
+                                if (event.target === event.currentTarget && !importing) setImportModalOpen(false);
+                            }}
+                        >
+                            <section
+                                className="modal-card import-modal"
+                                role="dialog"
+                                aria-modal="true"
+                                aria-labelledby="importTitle"
+                            >
+                                <header className="modal-header">
+                                    <div>
+                                        <p className="section-eyebrow">CSV file</p>
+                                        <h2 id="importTitle">Import furniture records</h2>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        className="modal-close"
+                                        disabled={importing}
+                                        aria-label="Close import"
+                                        onClick={() => setImportModalOpen(false)}
+                                    >
+                                        ×
+                                    </button>
+                                </header>
+
+                                {importFileName && (
+                                    <div className="import-file">
+                                        <span aria-hidden="true">▤</span>
+                                        <div>
+                                            <strong>{importFileName}</strong>
+                                            <p>{importPreview.length} records detected</p>
+                                        </div>
+                                    </div>
+                                )}
+
+                                {importError && <p className="form-error" role="alert">{importError}</p>}
+
+                                {importPreview.length > 0 && (
+                                    <div className="import-preview">
+                                        <table>
+                                            <thead>
+                                                <tr>
+                                                    <th>Store / Product</th>
+                                                    <th>Brand</th>
+                                                    <th>Category</th>
+                                                    <th>Inventory</th>
+                                                    <th>Cost</th>
+                                                    <th>Price</th>
+                                                    <th>Sales</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {importPreview.slice(0, 5).map((row, index) => (
+                                                    <tr key={`${row.departmentStoreId}-${row.productId}-${index}`}>
+                                                        <td>{row.departmentStoreId} / {row.productId}</td>
+                                                        <td>{row.brand || '—'}</td>
+                                                        <td>{row.category || '—'}</td>
+                                                        <td>{row.inventory}</td>
+                                                        <td>{row.cost}</td>
+                                                        <td>{row.price}</td>
+                                                        <td>{row.sales}</td>
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                )}
+
+                                <div className="form-actions">
+                                    <button
+                                        type="button"
+                                        className="action-button"
+                                        disabled={importing}
+                                        onClick={() => setImportModalOpen(false)}
+                                    >
+                                        Cancel
+                                    </button>
+                                    <button
+                                        type="button"
+                                        className="action-button primary-action"
+                                        disabled={importing || importPreview.length === 0}
+                                        onClick={submitImport}
+                                    >
+                                        {importing ? 'Importing…' : `Import ${importPreview.length} records`}
+                                    </button>
+                                </div>
+                            </section>
+                        </div>
                     )}
                     {formMode && (
                         <div
