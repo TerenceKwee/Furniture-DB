@@ -876,8 +876,13 @@ button {
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 12px;
-    margin-top: 16px;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 0 0 12px;
+}
+
+.pagination-top {
+    justify-content: flex-end;
 }
 
 .page-button,
@@ -895,6 +900,22 @@ button {
 .page-button:disabled {
     cursor: not-allowed;
     opacity: 0.45;
+}
+
+.page-number {
+    cursor: pointer;
+}
+
+.page-number:hover,
+.page-button:not(:disabled):hover {
+    border-color: #9ba9bd;
+    background: #f6f8fb;
+}
+
+.page-number.active {
+    border-color: #263d67;
+    background: #263d67;
+    color: #fff;
 }
 
 .page-indicator {

@@ -72,7 +72,7 @@ export default function App() {
     const [editDraft, setEditDraft] = useState(null);
     const [editSaving, setEditSaving] = useState(false);
     const [backendStatus, setBackendStatus] = useState('checking');
-    const [activeView, setActiveView] = useState('dashboard');
+    const [activeView, setActiveView] = useState('inventory');
     const [activityFilter, setActivityFilter] = useState('all');
     const [activityHistory, setActivityHistory] = useState(() => {
         try {
@@ -153,6 +153,11 @@ export default function App() {
     }, [furniture, search]);
 
     const totalPages = Math.max(1, Math.ceil(filteredFurniture.length / ROWS_PER_PAGE));
+    const visiblePageNumbers = useMemo(() => {
+        const start = Math.max(1, Math.min(page - 2, totalPages - 4));
+        const end = Math.min(totalPages, start + 4);
+        return Array.from({ length: end - start + 1 }, (_, index) => start + index);
+    }, [page, totalPages]);
     const visibleFurniture = filteredFurniture.slice(
         (page - 1) * ROWS_PER_PAGE,
         page * ROWS_PER_PAGE
@@ -533,17 +538,6 @@ export default function App() {
                     <nav className="sidebar-nav">
                         <button
                             type="button"
-                            className={`nav-item ${activeView === 'dashboard' ? 'active' : ''}`}
-                            onClick={() => {
-                                setActiveView('dashboard');
-                                window.scrollTo({ top: 0, behavior: 'smooth' });
-                            }}
-                        >
-                            <span aria-hidden="true">⌂</span>
-                            Dashboard
-                        </button>
-                        <button
-                            type="button"
                             className={`nav-item ${activeView === 'inventory' ? 'active' : ''}`}
                             aria-current={activeView === 'inventory' ? 'page' : undefined}
                             onClick={() => {
@@ -776,6 +770,62 @@ export default function App() {
                         </div>
                     )}
 
+                    {!loading && (
+                        <nav className="pagination pagination-top" aria-label="Inventory pages">
+                            <button
+                                type="button"
+                                className="page-button"
+                                aria-label="First page"
+                                disabled={page === 1}
+                                onClick={() => setPage(1)}
+                            >
+                                «
+                            </button>
+                            <button
+                                type="button"
+                                className="page-button"
+                                aria-label="Previous page"
+                                disabled={page === 1}
+                                onClick={() => setPage((current) => Math.max(1, current - 1))}
+                            >
+                                ‹
+                            </button>
+                            {visiblePageNumbers.map((pageNumber) => (
+                                <button
+                                    type="button"
+                                    className={`page-number ${pageNumber === page ? 'active' : ''}`}
+                                    aria-label={`Page ${pageNumber}`}
+                                    aria-current={pageNumber === page ? 'page' : undefined}
+                                    onClick={() => setPage(pageNumber)}
+                                    key={pageNumber}
+                                >
+                                    {pageNumber}
+                                </button>
+                            ))}
+                            <button
+                                type="button"
+                                className="page-button"
+                                aria-label="Next page"
+                                disabled={page === totalPages}
+                                onClick={() => setPage((current) => Math.min(totalPages, current + 1))}
+                            >
+                                ›
+                            </button>
+                            <button
+                                type="button"
+                                className="page-button"
+                                aria-label="Last page"
+                                disabled={page === totalPages}
+                                onClick={() => setPage(totalPages)}
+                            >
+                                »
+                            </button>
+                            <span className="page-indicator">
+                                Page {page} of {totalPages}
+                            </span>
+                        </nav>
+                    )}
+
                     <section id="inventory-table" className="table-section" aria-label="Furniture inventory">
                         <div className="table-wrapper">
                             <table className="inventory-table">
@@ -949,31 +999,6 @@ export default function App() {
                         </div>
                     </section>
 
-                    {!loading && !error && (
-                        <nav className="pagination" aria-label="Inventory pages">
-                            <button
-                                type="button"
-                                className="page-button"
-                                aria-label="Previous page"
-                                disabled={page === 1}
-                                onClick={() => setPage((current) => Math.max(1, current - 1))}
-                            >
-                                ‹
-                            </button>
-                            <span className="page-indicator">
-                                Page {page} of {totalPages}
-                            </span>
-                            <button
-                                type="button"
-                                className="page-button"
-                                aria-label="Next page"
-                                disabled={page === totalPages}
-                                onClick={() => setPage((current) => Math.min(totalPages, current + 1))}
-                            >
-                                ›
-                            </button>
-                        </nav>
-                    )}
                     </>
                     )}
                     {importModalOpen && (
