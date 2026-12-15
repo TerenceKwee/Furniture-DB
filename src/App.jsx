@@ -31,6 +31,34 @@ export default function App() {
     const [editingKey, setEditingKey] = useState('');
     const [editDraft, setEditDraft] = useState(null);
     const [editSaving, setEditSaving] = useState(false);
+    const [activeView, setActiveView] = useState('dashboard');
+    const [activityFilter, setActivityFilter] = useState('all');
+    const [activityHistory, setActivityHistory] = useState(() => {
+        try {
+            const saved = localStorage.getItem('furnitureActivityHistory');
+            return saved ? JSON.parse(saved) : [];
+        } catch {
+            return [];
+        }
+    });
+
+    function recordHistory(action, item) {
+        const entry = {
+            id: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
+            action,
+            item: item?.departmentStoreId && item?.productId
+                ? `${item.departmentStoreId} / ${item.productId}`
+                : 'Furniture record',
+            details: item?.brand ? `${item.brand} · ${item.category || ''}`.trim() : '',
+            timestamp: new Date().toISOString()
+        };
+
+        setActivityHistory((current) => {
+            const next = [entry, ...current].slice(0, 200);
+            localStorage.setItem('furnitureActivityHistory', JSON.stringify(next));
+            return next;
+        });
+    }
 
     useEffect(() => {
         const controller = new AbortController();
@@ -190,6 +218,7 @@ export default function App() {
 
             cancelInlineEdit();
             setNotice('Changes saved.');
+            recordHistory('update', item);
             setReloadKey((key) => key + 1);
         } catch (saveError) {
             setActionError(saveError.message || 'Unable to update furniture.');
@@ -241,6 +270,12 @@ export default function App() {
             }
             setActionError('');
             setNotice(editingItem ? 'Furniture details updated.' : 'Furniture added successfully.');
+            recordHistory(editingItem ? 'update' : 'add', {
+                departmentStoreId: editingItem?.departmentStoreId || payload.departmentStoreId,
+                productId: editingItem?.productId || payload.productId,
+                brand: result.brand || editingItem?.brand,
+                category: result.category || editingItem?.category
+            });
             setReloadKey((key) => key + 1);
         } catch (saveError) {
             setFormError(saveError.message || `Unable to ${editingItem ? 'update' : 'add'} furniture.`);
@@ -266,6 +301,7 @@ export default function App() {
 
             setReloadKey((current) => current + 1);
             setNotice('Furniture record deleted.');
+            recordHistory('delete', item);
         } catch (deleteError) {
             setActionError(deleteError.message || 'Unable to delete furniture.');
         } finally {
@@ -299,21 +335,38 @@ export default function App() {
                     <nav className="sidebar-nav">
                         <button
                             type="button"
-                            className="nav-item"
-                            onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+                            className={`nav-item ${activeView === 'dashboard' ? 'active' : ''}`}
+                            onClick={() => {
+                                setActiveView('dashboard');
+                                window.scrollTo({ top: 0, behavior: 'smooth' });
+                            }}
                         >
                             <span aria-hidden="true">⌂</span>
-                            Overview
+                            Dashboard
                         </button>
-                        <button type="button" className="nav-item active" aria-current="page" onClick={() => {
-                            document.getElementById('inventory-table')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                        }}>
+                        <button
+                            type="button"
+                            className={`nav-item ${activeView === 'inventory' ? 'active' : ''}`}
+                            aria-current={activeView === 'inventory' ? 'page' : undefined}
+                            onClick={() => {
+                                setActiveView('inventory');
+                                window.setTimeout(() => {
+                                    document.getElementById('inventory-table')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                                }, 0);
+                            }}
+                        >
                             <span aria-hidden="true">▦</span>
                             Inventory
                         </button>
-                        <button type="button" className="nav-item" onClick={() => {
-                            document.getElementById('inventory-summary')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                        }}>
+                        <button
+                            type="button"
+                            className={`nav-item ${activeView === 'reports' ? 'active' : ''}`}
+                            aria-current={activeView === 'reports' ? 'page' : undefined}
+                            onClick={() => {
+                                setActiveView('reports');
+                                window.scrollTo({ top: 0, behavior: 'smooth' });
+                            }}
+                        >
                             <span aria-hidden="true">↗</span>
                             Reports
                         </button>
@@ -331,6 +384,95 @@ export default function App() {
                     </div>
                 </aside>
                 <main className="main-content">
+                    {activeView === 'reports' ? (
+                        <section className="reports-view" aria-labelledby="reportsTitle">
+                            <header className="reports-header">
+                                <div>
+                                    <p className="section-eyebrow">Activity log</p>
+                                    <h1 id="reportsTitle" className="section-title">Reports</h1>
+                                    <p className="inventory-count">
+                                        {activityHistory.length} recorded changes
+                                    </p>
+                                </div>
+                                <button type="button" className="action-button" onClick={() => {
+                                    setActivityHistory([]);
+                                    localStorage.removeItem('furnitureActivityHistory');
+                                }}>
+                                    Clear history
+                                </button>
+                            </header>
+
+                            <div className="history-summary">
+                                {[
+                                    ['add', 'Added'],
+                                    ['update', 'Updated'],
+                                    ['delete', 'Deleted']
+                                ].map(([action, label]) => (
+                                    <article className="history-stat" key={action}>
+                                        <span className={`history-stat-icon ${action}`} aria-hidden="true">
+                                            {action === 'add' ? '+' : action === 'update' ? '↻' : '×'}
+                                        </span>
+                                        <div>
+                                            <p>{label}</p>
+                                            <strong>{activityHistory.filter((entry) => entry.action === action).length}</strong>
+                                        </div>
+                                    </article>
+                                ))}
+                            </div>
+
+                            <div className="history-panel">
+                                <div className="history-toolbar">
+                                    <h2>Data activity</h2>
+                                    <select
+                                        className="history-filter"
+                                        value={activityFilter}
+                                        onChange={(event) => setActivityFilter(event.target.value)}
+                                        aria-label="Filter activity history"
+                                    >
+                                        <option value="all">All activity</option>
+                                        <option value="add">Added</option>
+                                        <option value="update">Updated</option>
+                                        <option value="delete">Deleted</option>
+                                    </select>
+                                </div>
+
+                                <div className="history-list">
+                                    {activityHistory
+                                        .filter((entry) => activityFilter === 'all' || entry.action === activityFilter)
+                                        .map((entry) => (
+                                            <article className="history-row" key={entry.id}>
+                                                <span className={`history-action-icon ${entry.action}`} aria-hidden="true">
+                                                    {entry.action === 'add' ? '+' : entry.action === 'update' ? '↻' : '×'}
+                                                </span>
+                                                <div className="history-record">
+                                                    <strong>
+                                                        {entry.action === 'add'
+                                                            ? 'Furniture added'
+                                                            : entry.action === 'update'
+                                                                ? 'Furniture updated'
+                                                                : 'Furniture deleted'}
+                                                    </strong>
+                                                    <span>{entry.item}{entry.details ? ` · ${entry.details}` : ''}</span>
+                                                </div>
+                                                <time dateTime={entry.timestamp}>
+                                                    {new Intl.DateTimeFormat(undefined, {
+                                                        dateStyle: 'medium',
+                                                        timeStyle: 'short'
+                                                    }).format(new Date(entry.timestamp))}
+                                                </time>
+                                            </article>
+                                        ))}
+                                    {activityHistory.filter((entry) => activityFilter === 'all' || entry.action === activityFilter).length === 0 && (
+                                        <div className="history-empty">
+                                            <strong>No activity yet</strong>
+                                            <span>Add, update, or delete a furniture record to create history.</span>
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+                        </section>
+                    ) : (
+                        <>
                     <header className="topbar">
                         <div>
                             <p className="section-eyebrow">Inventory overview</p>
@@ -625,7 +767,8 @@ export default function App() {
                             </button>
                         </nav>
                     )}
-
+                    </>
+                    )}
                     {formMode && (
                         <div
                             className="modal-overlay show"
