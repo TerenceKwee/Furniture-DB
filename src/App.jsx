@@ -71,6 +71,7 @@ export default function App() {
     const [editingKey, setEditingKey] = useState('');
     const [editDraft, setEditDraft] = useState(null);
     const [editSaving, setEditSaving] = useState(false);
+    const [backendStatus, setBackendStatus] = useState('checking');
     const [activeView, setActiveView] = useState('dashboard');
     const [activityFilter, setActivityFilter] = useState('all');
     const [activityHistory, setActivityHistory] = useState(() => {
@@ -167,6 +168,28 @@ export default function App() {
         const timeout = window.setTimeout(() => setNotice(''), 4000);
         return () => window.clearTimeout(timeout);
     }, [notice]);
+
+    useEffect(() => {
+        let active = true;
+
+        async function checkBackend() {
+            try {
+                const response = await fetch('/api/health');
+                if (!response.ok) throw new Error('Backend unavailable');
+                const result = await response.json();
+                if (active) setBackendStatus(result.status === 'connected' ? 'connected' : 'disconnected');
+            } catch {
+                if (active) setBackendStatus('disconnected');
+            }
+        }
+
+        checkBackend();
+        const interval = window.setInterval(checkBackend, 15000);
+        return () => {
+            active = false;
+            window.clearInterval(interval);
+        };
+    }, []);
 
     function updateSearch(event) {
         setSearch(event.target.value);
@@ -551,10 +574,19 @@ export default function App() {
                         </button>
                     </nav>
                     <div className="sidebar-footer">
-                        <span className="status-dot" aria-hidden="true"></span>
+                        <span
+                            className={`status-dot ${backendStatus}`}
+                            aria-hidden="true"
+                        ></span>
                         <div>
-                            <strong>System ready</strong>
-                            <span>Local workspace</span>
+                            <strong>
+                                {backendStatus === 'connected'
+                                    ? 'MySQL connected'
+                                    : backendStatus === 'checking'
+                                        ? 'Checking database'
+                                        : 'Backend offline'}
+                            </strong>
+                            <span>{backendStatus === 'connected' ? 'Changes synchronized' : 'Local preview only'}</span>
                         </div>
                     </div>
                 </aside>

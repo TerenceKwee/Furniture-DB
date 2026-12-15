@@ -185,8 +185,18 @@ button {
     width: 8px;
     height: 8px;
     border-radius: 50%;
+    background: #e3a64c;
+    box-shadow: 0 0 0 3px #fbf3e5;
+}
+
+.status-dot.connected {
     background: #62a77e;
     box-shadow: 0 0 0 3px #edf7f1;
+}
+
+.status-dot.disconnected {
+    background: #c85d5d;
+    box-shadow: 0 0 0 3px #faeeee;
 }
 
 .app-kicker {

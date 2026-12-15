@@ -32,6 +32,16 @@ const furnitureDetailIdFields = [
 
 app.use(express.json({ limit: '10kb' }));
 
+app.get('/api/health', async (req, res) => {
+    try {
+        await pool.query('SELECT 1');
+        res.json({ status: 'connected', database: process.env.DB_NAME || 'aoldb' });
+    } catch (error) {
+        console.error('Unable to connect to MySQL:', error);
+        res.status(503).json({ status: 'disconnected', database: process.env.DB_NAME || 'aoldb' });
+    }
+});
+
 function validateFurnitureDetails(body) {
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
         return 'Furniture data must be a JSON object.';
@@ -357,20 +367,40 @@ app.delete('/api/furniture/:departmentStoreId/:productId', async (req, res) => {
         return res.status(400).json({ error: 'Store and product IDs have an invalid format.' });
     }
 
+    let connection;
     try {
-        const [result] = await pool.execute(
+        connection = await pool.getConnection();
+        await connection.beginTransaction();
+
+        const [result] = await connection.execute(
             'DELETE FROM `main` WHERE DepartmentStoreID = ? AND ProductID = ?',
             [departmentStoreId, productId]
         );
 
         if (result.affectedRows === 0) {
+            await connection.rollback();
             return res.status(404).json({ error: 'Furniture record not found.' });
         }
 
+        await connection.execute(
+            'DELETE FROM sales WHERE DepartmentStoreID = ? AND ProductID = ?',
+            [departmentStoreId, productId]
+        );
+        await connection.commit();
+
         res.status(204).end();
     } catch (error) {
+        if (connection) {
+            try {
+                await connection.rollback();
+            } catch (rollbackError) {
+                console.error('Unable to roll back furniture delete:', rollbackError);
+            }
+        }
         console.error('Unable to delete furniture:', error);
         res.status(500).json({ error: 'Unable to delete furniture from MySQL.' });
+    } finally {
+        if (connection) connection.release();
     }
 });
 
